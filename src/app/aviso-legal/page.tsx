@@ -48,7 +48,7 @@ export default function AvisoLegalPage() {
             </h2>
           </div>
           <p className="mb-3 text-slate-600 dark:text-slate-300">
-            El portal web accesible en la dirección <strong>https://info-edu-cv.vercel.app</strong> (en adelante, <em>«InfoEdu CV»</em> o <em>«el Sitio Web»</em>) es una iniciativa independiente y de código abierto orientada a facilitar la consulta pública y geolocalización de centros educativos en la Comunitat Valenciana.
+            El portal web accesible en la dirección <strong>https://infoeducv.vercel.app</strong> (en adelante, <em>«InfoEdu CV»</em> o <em>«el Sitio Web»</em>) es una iniciativa independiente y de código abierto orientada a facilitar la consulta pública y geolocalización de centros educativos en la Comunitat Valenciana.
           </p>
           <ul className="list-disc list-inside space-y-1.5 text-slate-600 dark:text-slate-300">
             <li><strong>Denominación del proyecto:</strong> InfoEdu CV</li>

@@ -8,6 +8,8 @@ import { useLanguage } from '@/context/LanguageContext';
 import { getCenterSlug } from '@/lib/slug';
 import SocialMediaSection from '@/components/SocialMediaSection';
 
+const BASE_URL = process.env.NEXT_PUBLIC_BASE_URL || 'https://infoeducv.vercel.app';
+
 interface CentroDetailProps {
   center: Center;
   relatedCenters?: Center[];
@@ -71,8 +73,8 @@ export default function CentroDetail({ center, relatedCenters = [] }: CentroDeta
     "name": center.name,
     "description": `${getLocalizedType(center.type)} en ${center.municipality} (${provinceName})`,
     "inLanguage": language === 'va' ? 'ca' : language,
-    "image": "https://info-edu-cv.vercel.app/icon-512.png",
-    "logo": "https://info-edu-cv.vercel.app/icon-512.png",
+    "image": `${BASE_URL}/icon-512.png`,
+    "logo": `${BASE_URL}/icon-512.png`,
     "address": {
       "@type": "PostalAddress",
       "streetAddress": center.address,
@@ -99,25 +101,25 @@ export default function CentroDetail({ center, relatedCenters = [] }: CentroDeta
         "@type": "ListItem",
         "position": 1,
         "name": t.centerDetail.breadcrumbsHome,
-        "item": "https://info-edu-cv.vercel.app"
+        "item": BASE_URL
       },
       {
         "@type": "ListItem",
         "position": 2,
         "name": provinceName,
-        "item": `https://info-edu-cv.vercel.app/?prov=${encodeURIComponent(center.province)}`
+        "item": `${BASE_URL}/?prov=${encodeURIComponent(center.province)}`
       },
       {
         "@type": "ListItem",
         "position": 3,
         "name": center.municipality,
-        "item": `https://info-edu-cv.vercel.app/?q=${encodeURIComponent(center.municipality)}`
+        "item": `${BASE_URL}/?q=${encodeURIComponent(center.municipality)}`
       },
       {
         "@type": "ListItem",
         "position": 4,
         "name": center.name,
-        "item": `https://info-edu-cv.vercel.app/centro/${canonicalSlug}`
+        "item": `${BASE_URL}/centro/${canonicalSlug}`
       }
     ]
   };

@@ -24,6 +24,8 @@ export const viewport: Viewport = {
   initialScale: 1,
 };
 
+const BASE_URL = process.env.NEXT_PUBLIC_BASE_URL || 'https://infoeducv.vercel.app';
+
 export const metadata: Metadata = {
   applicationName: "InfoEdu CV",
   title: {
@@ -46,7 +48,7 @@ export const metadata: Metadata = {
     "institutos comunidad valenciana"
   ],
   authors: [{ name: "InfoEdu CV" }],
-  metadataBase: new URL('https://info-edu-cv.vercel.app'),
+  metadataBase: new URL(BASE_URL),
   alternates: {
     canonical: '/',
   },
@@ -103,21 +105,21 @@ export const metadata: Metadata = {
 const websiteJsonLd = {
   "@context": "https://schema.org",
   "@type": "WebSite",
-  "@id": "https://info-edu-cv.vercel.app/#website",
+  "@id": `${BASE_URL}/#website`,
   "name": "InfoEdu CV",
   "alternateName": [
     "InfoEdu Comunitat Valenciana",
     "Guía de Centros InfoEdu CV",
     "Info Edu CV"
   ],
-  "url": "https://info-edu-cv.vercel.app/",
+  "url": `${BASE_URL}/`,
   "inLanguage": "es-ES",
   "description": "Buscador de colegios, institutos y centros de Formación Profesional (FP) de la Comunitat Valenciana.",
   "potentialAction": {
     "@type": "SearchAction",
     "target": {
       "@type": "EntryPoint",
-      "urlTemplate": "https://info-edu-cv.vercel.app/?q={search_term_string}"
+      "urlTemplate": `${BASE_URL}/?q={search_term_string}`
     },
     "query-input": "required name=search_term_string"
   }

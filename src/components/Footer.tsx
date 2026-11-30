@@ -178,7 +178,7 @@ export default function Footer() {
         {/* Footer Bottom: Copyright & Attribution */}
         <div className="flex flex-col sm:flex-row items-center justify-between gap-6 text-xs text-gray-500 dark:text-gray-500">
           <div className="flex flex-wrap items-center justify-center sm:justify-start gap-1">
-            <span>© {new Date().getFullYear()} {t.footer.createdWith}</span>
+            <span>© 2026 {t.footer.createdWith}</span>
             <Heart className="w-3.5 h-3.5 text-red-500 animate-heartbeat fill-red-500 inline-block mx-0.5" />
             <span>{t.footer.by}</span>
             <a

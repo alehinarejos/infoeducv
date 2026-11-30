@@ -4,6 +4,9 @@ import { getCenters } from '@/lib/api';
 import CentroDetail from '@/components/CentroDetail';
 import { extractIdFromSlug, getCenterSlug } from '@/lib/slug';
 
+export const dynamic = 'force-static';
+export const dynamicParams = false;
+
 export async function generateStaticParams() {
   const centers = await getCenters();
   return centers.map((center) => ({

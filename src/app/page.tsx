@@ -3,6 +3,8 @@ import FAQ from '@/components/FAQ';
 import { getCenters } from '@/lib/api';
 import { Suspense } from 'react';
 
+export const dynamic = 'force-static';
+
 export default async function Home() {
   const centers = await getCenters();
 

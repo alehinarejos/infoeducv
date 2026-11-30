@@ -5,8 +5,8 @@ import { getCenterSlug } from '@/lib/slug';
 export const dynamic = 'force-static';
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://info-edu-cv.vercel.app';
-  const lastMod = new Date('2026-11-17');
+  const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://infoeducv.vercel.app';
+  const lastMod = new Date('2026-11-30');
 
   const legalEntries: MetadataRoute.Sitemap = [
     {
