@@ -1,17 +1,77 @@
 'use client';
 
 import Link from 'next/link';
-import { useMemo, useCallback, useState, useEffect } from 'react';
-import { useRouter, usePathname, useSearchParams } from 'next/navigation';
+import { Suspense, useMemo, useCallback, useState, useEffect } from 'react';
+import { usePathname, useSearchParams } from 'next/navigation';
 import { Center } from '@/types';
 import MapWrapper from './MapWrapper';
-import { Search, Map as MapIcon, List as ListIcon, GraduationCap, Building, MapPin, ArrowRight, Navigation, Share2, X, Globe } from 'lucide-react';
+import {
+  Search,
+  Map as MapIcon,
+  List as ListIcon,
+  GraduationCap,
+  Building,
+  MapPin,
+  ArrowRight,
+  Navigation,
+  Share2,
+  X,
+  Globe,
+  Heart,
+  Scale,
+  Check,
+} from 'lucide-react';
 import { useLanguage } from '@/context/LanguageContext';
-import { formatLocationName, formatSchoolName, getCenterSlug } from '@/lib/slug';
+import { useFavorites } from '@/context/FavoritesContext';
+import {
+  formatLocationName,
+  formatSchoolName,
+  getCenterSlug,
+  getFpCycleAcronym,
+  normalizeForSearch,
+} from '@/lib/slug';
 
 interface DirectoryProps {
   initialCenters: Center[];
   totalCount?: number;
+}
+
+interface UrlFiltersPayload {
+  q: string;
+  zip: string;
+  muni: string;
+  prov: string;
+  level: string;
+  tit: string;
+  cycleQ: string;
+  family: string;
+  fp: string;
+  view: 'list' | 'map';
+}
+
+/**
+ * Isolated child reading useSearchParams inside its own <Suspense fallback={null}>
+ * so the entire <Directory /> parent renders 100% in initial SSR static HTML!
+ */
+function UrlParamsReader({ onSync }: { onSync: (payload: UrlFiltersPayload) => void }) {
+  const searchParams = useSearchParams();
+
+  useEffect(() => {
+    onSync({
+      q: searchParams.get('q') || '',
+      zip: searchParams.get('zip') || '',
+      muni: searchParams.get('muni') || '',
+      prov: searchParams.get('prov') || '',
+      level: searchParams.get('level') || '',
+      tit: searchParams.get('tit') || '',
+      cycleQ: searchParams.get('cycleQ') || '',
+      family: searchParams.get('family') || '',
+      fp: searchParams.get('fp') || '',
+      view: (searchParams.get('view') as 'list' | 'map') === 'map' ? 'map' : 'list',
+    });
+  }, [searchParams, onSync]);
+
+  return null;
 }
 
 function deg2rad(deg: number): number {
@@ -19,29 +79,55 @@ function deg2rad(deg: number): number {
 }
 
 function calculateDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const R = 6371; // Radius of the earth in km
+  const R = 6371;
   const dLat = deg2rad(lat2 - lat1);
   const dLon = deg2rad(lon2 - lon1);
   const a =
     Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(deg2rad(lat1)) * Math.cos(deg2rad(lat2)) *
-    Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    Math.cos(deg2rad(lat1)) *
+      Math.cos(deg2rad(lat2)) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return R * c; // Distance in km
+  return R * c;
 }
 
 export default function Directory({ initialCenters, totalCount }: DirectoryProps) {
   const { t } = useLanguage();
-  const router = useRouter();
+  const { favorites, isFavorite, toggleFavorite, setIsComparatorOpen } = useFavorites();
   const pathname = usePathname();
-  const searchParams = useSearchParams();
 
-  // High Performance Optimization:
-  // Starts with initial lightweight slice (24 centers) for instant paint & minimal initial DOM.
-  // Seamlessly loads full directory in background via requestIdleCallback.
   const [allCenters, setAllCenters] = useState<Center[]>(initialCenters);
   const [isFullDataLoaded, setIsFullDataLoaded] = useState(false);
-  const [visibleCount, setVisibleCount] = useState(24);
+  const [pagination, setPagination] = useState<{ key: string; count: number }>({
+    key: '',
+    count: 24,
+  });
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  // Filter states (defaulting cleanly for SSR prerendering)
+  const [query, setQuery] = useState('');
+  const [zipCode, setZipCode] = useState('');
+  const [selectedMunicipality, setSelectedMunicipality] = useState('');
+  const [selectedProvince, setSelectedProvince] = useState('');
+  const [selectedLevel, setSelectedLevel] = useState('');
+  const [selectedTitularidad, setSelectedTitularidad] = useState('');
+  const [cycleQuery, setCycleQuery] = useState('');
+  const [selectedFamily, setSelectedFamily] = useState('');
+  const [selectedFpGrade, setSelectedFpGrade] = useState('');
+  const [viewMode, setViewMode] = useState<'list' | 'map'>('list');
+  const [onlyFavorites, setOnlyFavorites] = useState(false);
+
+  // Local immediate input bindings
+  const [localQuery, setLocalQuery] = useState('');
+  const [localZipCode, setLocalZipCode] = useState('');
+  const [localMuni, setLocalMuni] = useState('');
+  const [localCycleQuery, setLocalCycleQuery] = useState('');
+
+  // Geolocation & radius filter
+  const [userLocation, setUserLocation] = useState<[number, number] | null>(null);
+  const [maxRadiusKm, setMaxRadiusKm] = useState<number>(0); // 0 = no limit
+  const [isLocating, setIsLocating] = useState(false);
 
   // Background fetch full catalog
   useEffect(() => {
@@ -63,9 +149,9 @@ export default function Directory({ initialCenters, totalCount }: DirectoryProps
 
     if (typeof window !== 'undefined') {
       if ('requestIdleCallback' in window) {
-        window.requestIdleCallback(() => loadFullCatalog(), { timeout: 2500 });
+        window.requestIdleCallback(() => loadFullCatalog(), { timeout: 1800 });
       } else {
-        setTimeout(loadFullCatalog, 300);
+        setTimeout(loadFullCatalog, 250);
       }
     }
 
@@ -74,117 +160,154 @@ export default function Directory({ initialCenters, totalCount }: DirectoryProps
     };
   }, []);
 
-  // Sync if initialCenters changes via server navigation
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => {
+      setToastMessage((curr) => (curr === msg ? null : curr));
+    }, 2800);
+  }, []);
+
+  // Sync incoming URL query parameters on navigation
+  const handleUrlSync = useCallback((payload: UrlFiltersPayload) => {
+    setQuery(payload.q);
+    setLocalQuery(payload.q);
+    setZipCode(payload.zip);
+    setLocalZipCode(payload.zip);
+    setSelectedMunicipality(payload.muni);
+    setLocalMuni(payload.muni);
+    setSelectedProvince(payload.prov);
+    setSelectedLevel(payload.level);
+    setSelectedTitularidad(payload.tit);
+    setCycleQuery(payload.cycleQ);
+    setLocalCycleQuery(payload.cycleQ);
+    setSelectedFamily(payload.family);
+    setSelectedFpGrade(payload.fp);
+    setViewMode(payload.view);
+  }, []);
+
+  // Lightweight URL updater using history.replaceState
+  const updateUrlParam = useCallback(
+    (updates: Record<string, string>) => {
+      if (typeof window === 'undefined') return;
+      const params = new URLSearchParams(window.location.search);
+      for (const [k, v] of Object.entries(updates)) {
+        if (v) params.set(k, v);
+        else params.delete(k);
+      }
+      const qs = params.toString();
+      window.history.replaceState(null, '', qs ? `${pathname}?${qs}` : pathname);
+    },
+    [pathname]
+  );
+
+  // Debounce text inputs
   useEffect(() => {
-    if (!isFullDataLoaded) {
-      setAllCenters(initialCenters);
-    }
-  }, [initialCenters, isFullDataLoaded]);
-
-  // Location State
-  const [userLocation, setUserLocation] = useState<[number, number] | null>(null);
-  const [isLocating, setIsLocating] = useState(false);
-
-  // Primary filters
-  const query = searchParams.get('q') || '';
-  const zipCode = searchParams.get('zip') || '';
-  const selectedProvince = searchParams.get('prov') || '';
-  const selectedLevel = searchParams.get('level') || '';
-  const selectedTitularidad = searchParams.get('tit') || '';
-  
-  // FP Sub-filters
-  const cycleQuery = searchParams.get('cycleQ') || '';
-  const selectedFamily = searchParams.get('family') || '';
-  const selectedFpGrade = searchParams.get('fp') || '';
-  
-  const viewMode = (searchParams.get('view') as 'list' | 'map') || 'list';
-
-  // Local states for text inputs (immediate binding for smooth typing)
-  const [localQuery, setLocalQuery] = useState(query);
-  const [localZipCode, setLocalZipCode] = useState(zipCode);
-  const [localCycleQuery, setLocalCycleQuery] = useState(cycleQuery);
-
-  // Helper to update URL params
-  const setParam = useCallback((key: string, value: string) => {
-    const params = new URLSearchParams(searchParams.toString());
-    if (value) {
-      params.set(key, value);
-    } else {
-      params.delete(key);
-    }
-    
-    // Clear FP subfilters if level changes from FP
-    if (key === 'level' && value !== 'FP') {
-      params.delete('fp');
-      params.delete('family');
-      params.delete('cycleQ');
-    }
-    
-    router.replace(`${pathname}?${params.toString()}`, { scroll: false });
-  }, [searchParams, pathname, router]);
-
-  // Debounce effects to update URL without lag
-  useEffect(() => {
-    const handler = setTimeout(() => {
+    const h = setTimeout(() => {
       if (localQuery !== query) {
-        setParam('q', localQuery);
+        setQuery(localQuery);
+        updateUrlParam({ q: localQuery });
       }
-    }, 250);
-    return () => clearTimeout(handler);
-  }, [localQuery, query, setParam]);
+    }, 200);
+    return () => clearTimeout(h);
+  }, [localQuery, query, updateUrlParam]);
 
   useEffect(() => {
-    const handler = setTimeout(() => {
+    const h = setTimeout(() => {
       if (localZipCode !== zipCode) {
-        setParam('zip', localZipCode);
+        setZipCode(localZipCode);
+        updateUrlParam({ zip: localZipCode });
       }
-    }, 250);
-    return () => clearTimeout(handler);
-  }, [localZipCode, zipCode, setParam]);
+    }, 200);
+    return () => clearTimeout(h);
+  }, [localZipCode, zipCode, updateUrlParam]);
 
   useEffect(() => {
-    const handler = setTimeout(() => {
+    const h = setTimeout(() => {
+      if (localMuni !== selectedMunicipality) {
+        setSelectedMunicipality(localMuni);
+        updateUrlParam({ muni: localMuni });
+      }
+    }, 200);
+    return () => clearTimeout(h);
+  }, [localMuni, selectedMunicipality, updateUrlParam]);
+
+  useEffect(() => {
+    const h = setTimeout(() => {
       if (localCycleQuery !== cycleQuery) {
-        setParam('cycleQ', localCycleQuery);
+        setCycleQuery(localCycleQuery);
+        updateUrlParam({ cycleQ: localCycleQuery });
       }
-    }, 250);
-    return () => clearTimeout(handler);
-  }, [localCycleQuery, cycleQuery, setParam]);
+    }, 200);
+    return () => clearTimeout(h);
+  }, [localCycleQuery, cycleQuery, updateUrlParam]);
 
-  // Synchronize local states when URL changes externally
-  useEffect(() => {
-    setLocalQuery(query);
-  }, [query]);
+  const handleProvinceChange = (val: string) => {
+    setSelectedProvince(val);
+    updateUrlParam({ prov: val });
+  };
 
-  useEffect(() => {
-    setLocalZipCode(zipCode);
-  }, [zipCode]);
+  const handleLevelChange = (val: string) => {
+    setSelectedLevel(val);
+    if (val !== 'FP') {
+      setSelectedFpGrade('');
+      setSelectedFamily('');
+      setCycleQuery('');
+      setLocalCycleQuery('');
+      updateUrlParam({ level: val, fp: '', family: '', cycleQ: '' });
+    } else {
+      updateUrlParam({ level: val });
+    }
+  };
 
-  useEffect(() => {
-    setLocalCycleQuery(cycleQuery);
-  }, [cycleQuery]);
+  const handleTitularidadChange = (val: string) => {
+    setSelectedTitularidad(val);
+    updateUrlParam({ tit: val });
+  };
+
+  const handleViewChange = (mode: 'list' | 'map') => {
+    setViewMode(mode);
+    updateUrlParam({ view: mode === 'list' ? '' : mode });
+  };
 
   const clearAllFilters = useCallback(() => {
-    const params = new URLSearchParams(searchParams.toString());
-    params.delete('q');
-    params.delete('zip');
-    params.delete('prov');
-    params.delete('level');
-    params.delete('tit');
-    params.delete('fp');
-    params.delete('family');
-    params.delete('cycleQ');
-    router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+    setQuery('');
+    setLocalQuery('');
+    setZipCode('');
+    setLocalZipCode('');
+    setSelectedMunicipality('');
+    setLocalMuni('');
+    setSelectedProvince('');
+    setSelectedLevel('');
+    setSelectedTitularidad('');
+    setCycleQuery('');
+    setLocalCycleQuery('');
+    setSelectedFamily('');
+    setSelectedFpGrade('');
+    setOnlyFavorites(false);
     setUserLocation(null);
-  }, [searchParams, pathname, router]);
+    setMaxRadiusKm(0);
+    updateUrlParam({
+      q: '',
+      zip: '',
+      muni: '',
+      prov: '',
+      level: '',
+      tit: '',
+      fp: '',
+      family: '',
+      cycleQ: '',
+    });
+  }, [updateUrlParam]);
 
   const activeFiltersCount = useMemo(() => {
     let count = 0;
     if (query) count++;
     if (zipCode) count++;
+    if (selectedMunicipality) count++;
     if (selectedProvince) count++;
     if (selectedLevel) count++;
     if (selectedTitularidad) count++;
+    if (onlyFavorites) count++;
     if (userLocation) count++;
     if (selectedLevel === 'FP') {
       if (cycleQuery) count++;
@@ -192,18 +315,57 @@ export default function Directory({ initialCenters, totalCount }: DirectoryProps
       if (selectedFpGrade) count++;
     }
     return count;
-  }, [query, zipCode, selectedProvince, selectedLevel, selectedTitularidad, cycleQuery, selectedFamily, selectedFpGrade, userLocation]);
+  }, [
+    query,
+    zipCode,
+    selectedMunicipality,
+    selectedProvince,
+    selectedLevel,
+    selectedTitularidad,
+    onlyFavorites,
+    cycleQuery,
+    selectedFamily,
+    selectedFpGrade,
+    userLocation,
+  ]);
 
-  // Reset visible count when filter changes
-  useEffect(() => {
-    setVisibleCount(24);
-  }, [query, zipCode, selectedProvince, selectedLevel, selectedTitularidad, cycleQuery, selectedFamily, selectedFpGrade, userLocation]);
+  const filterSignature = `${query}|${zipCode}|${selectedMunicipality}|${selectedProvince}|${selectedLevel}|${selectedTitularidad}|${onlyFavorites}|${cycleQuery}|${selectedFamily}|${selectedFpGrade}|${userLocation ? userLocation.join(',') : ''}|${maxRadiusKm}`;
+  const visibleCount = pagination.key === filterSignature ? pagination.count : 24;
+
+  // Precompute smart accent-insensitive + acronym-aware search index
+  const searchIndexMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of allCenters) {
+      const fpTokens = (c.fpCycles || [])
+        .map((cy) => {
+          const acr = getFpCycleAcronym(cy.name);
+          return `${cy.name} ${cy.family} ${acr || ''}`;
+        })
+        .join(' ');
+
+      const raw = `${c.name} ${formatLocationName(c.municipality)} ${c.municipality} ${c.id} ${c.zipCode} ${c.address} ${fpTokens}`;
+      map.set(c.id, normalizeForSearch(raw));
+    }
+    return map;
+  }, [allCenters]);
+
+  // Municipality options for autocomplete datalist
+  const municipalityOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const c of allCenters) {
+      if (!selectedProvince || c.province === selectedProvince) {
+        const formatted = formatLocationName(c.municipality);
+        if (formatted) set.add(formatted);
+      }
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [allCenters, selectedProvince]);
 
   const allFamilies = useMemo(() => {
     if (selectedLevel !== 'FP') return [];
     const families = new Set<string>();
-    allCenters.forEach(center => {
-      center.fpCycles?.forEach(cycle => {
+    allCenters.forEach((center) => {
+      center.fpCycles?.forEach((cycle) => {
         families.add(cycle.family);
       });
     });
@@ -215,7 +377,7 @@ export default function Directory({ initialCenters, totalCount }: DirectoryProps
     const shareData = {
       title: 'InfoEdu CV',
       text: t.search.shareText,
-      url: url
+      url,
     };
 
     if (navigator.share && navigator.canShare && navigator.canShare(shareData)) {
@@ -227,110 +389,141 @@ export default function Directory({ initialCenters, totalCount }: DirectoryProps
     } else {
       try {
         await navigator.clipboard.writeText(url);
-        alert(t.search.linkCopied);
+        showToast(t.search.linkCopied);
       } catch (err) {
         console.error('Failed to copy', err);
       }
     }
   };
 
-  // Handle Location Click
   const handleLocationClick = () => {
     if (!navigator.geolocation) {
-      alert(t.search.geoNotSupported);
+      showToast(t.search.geoNotSupported);
       return;
     }
 
     if (userLocation) {
       setUserLocation(null);
+      setMaxRadiusKm(0);
       return;
     }
-    
+
     setIsLocating(true);
     navigator.geolocation.getCurrentPosition(
       (position) => {
-        const lat = position.coords.latitude;
-        const lng = position.coords.longitude;
-        setUserLocation([lat, lng]);
-        
-        let closestCenter = allCenters[0];
-        let minDistance = Infinity;
-        
-        for (const center of allCenters) {
-          const dist = calculateDistance(lat, lng, center.lat, center.lng);
-          if (dist < minDistance) {
-            minDistance = dist;
-            closestCenter = center;
-          }
-        }
-        
-        setParam('prov', closestCenter.province);
+        setUserLocation([position.coords.latitude, position.coords.longitude]);
         setIsLocating(false);
       },
-      (error) => {
-        console.error(error);
-        alert(t.search.geoError);
+      () => {
+        showToast(t.search.geoError);
         setIsLocating(false);
       },
       { timeout: 10000 }
     );
   };
 
-  // Filter centers based on criteria
+  // Smart filtering
   const filteredCenters = useMemo(() => {
-    let results = allCenters.filter(center => {
-      const matchesQuery = 
-        center.name.toLowerCase().includes(query.toLowerCase()) ||
-        center.municipality.toLowerCase().includes(query.toLowerCase());
-      
-      const matchesZip = zipCode ? center.zipCode.includes(zipCode) : true;
-      const matchesProvince = selectedProvince ? center.province === selectedProvince : true;
-      const matchesLevel = selectedLevel ? center.levels.includes(selectedLevel) : true;
-      const matchesTitularidad = selectedTitularidad 
-        ? (selectedTitularidad === 'privado_todos' 
-            ? (center.type === 'Privado' || center.type === 'Concertado')
-            : center.type.toLowerCase().includes(selectedTitularidad.toLowerCase()))
-        : true;
-      
-      let matchesFp = true;
-      if (selectedLevel === 'FP') {
-        const hasCycles = center.fpCycles && center.fpCycles.length > 0;
-        
-        if (!hasCycles && (selectedFpGrade || selectedFamily || cycleQuery)) {
-          matchesFp = false;
-        } else if (hasCycles) {
-          matchesFp = center.fpCycles!.some(cycle => {
-            const mGrade = selectedFpGrade ? cycle.grade === selectedFpGrade : true;
-            const mFamily = selectedFamily ? cycle.family === selectedFamily : true;
-            const mName = cycleQuery ? cycle.name.toLowerCase().includes(cycleQuery.toLowerCase()) : true;
-            return mGrade && mFamily && mName;
-          });
+    const queryTokens = normalizeForSearch(query)
+      .split(' ')
+      .filter(Boolean);
+    const normMuniFilter = normalizeForSearch(selectedMunicipality);
+    const normCycleQuery = normalizeForSearch(cycleQuery);
+
+    let results = allCenters.filter((center) => {
+      if (onlyFavorites && !favorites.includes(center.id)) {
+        return false;
+      }
+
+      if (queryTokens.length > 0) {
+        const idxStr = searchIndexMap.get(center.id) || '';
+        const allMatch = queryTokens.every((tok) => idxStr.includes(tok));
+        if (!allMatch) return false;
+      }
+
+      if (zipCode && !center.zipCode.includes(zipCode.trim())) {
+        return false;
+      }
+
+      if (normMuniFilter) {
+        const cMuni = normalizeForSearch(center.municipality);
+        if (!cMuni.includes(normMuniFilter)) return false;
+      }
+
+      if (selectedProvince && center.province !== selectedProvince) {
+        return false;
+      }
+
+      if (selectedLevel && !center.levels.includes(selectedLevel)) {
+        return false;
+      }
+
+      if (selectedTitularidad) {
+        if (selectedTitularidad === 'privado_todos') {
+          if (center.type !== 'Privado' && center.type !== 'Concertado') return false;
+        } else if (!center.type.toLowerCase().includes(selectedTitularidad.toLowerCase())) {
+          return false;
         }
       }
 
-      return matchesQuery && matchesZip && matchesProvince && matchesLevel && matchesTitularidad && matchesFp;
+      if (selectedLevel === 'FP' && (selectedFpGrade || selectedFamily || normCycleQuery)) {
+        const hasCycles = center.fpCycles && center.fpCycles.length > 0;
+        if (!hasCycles) return false;
+
+        const matchesFp = center.fpCycles!.some((cycle) => {
+          const mGrade = selectedFpGrade ? cycle.grade === selectedFpGrade : true;
+          const mFamily = selectedFamily ? cycle.family === selectedFamily : true;
+          if (!mGrade || !mFamily) return false;
+          if (!normCycleQuery) return true;
+          const acr = (getFpCycleAcronym(cycle.name) || '').toLowerCase();
+          const cNorm = normalizeForSearch(`${cycle.name} ${acr}`);
+          return cNorm.includes(normCycleQuery);
+        });
+        if (!matchesFp) return false;
+      }
+
+      return true;
     });
 
     if (userLocation) {
-      results = results.map(center => ({
-        ...center,
-        distance: calculateDistance(userLocation[0], userLocation[1], center.lat, center.lng)
-      })).sort((a, b) => (a.distance || 0) - (b.distance || 0));
+      results = results
+        .map((center) => ({
+          ...center,
+          distance: calculateDistance(userLocation[0], userLocation[1], center.lat, center.lng),
+        }))
+        .filter((center) => (maxRadiusKm > 0 ? (center.distance ?? Infinity) <= maxRadiusKm : true))
+        .sort((a, b) => (a.distance || 0) - (b.distance || 0));
     }
 
     return results;
-  }, [allCenters, query, zipCode, selectedProvince, selectedLevel, selectedTitularidad, cycleQuery, selectedFamily, selectedFpGrade, userLocation]);
+  }, [
+    allCenters,
+    onlyFavorites,
+    favorites,
+    query,
+    searchIndexMap,
+    zipCode,
+    selectedMunicipality,
+    selectedProvince,
+    selectedLevel,
+    selectedTitularidad,
+    cycleQuery,
+    selectedFamily,
+    selectedFpGrade,
+    userLocation,
+    maxRadiusKm,
+  ]);
 
-  // Paginated visible slice for instant mobile rendering
   const visibleCenters = useMemo(() => {
     return filteredCenters.slice(0, visibleCount);
   }, [filteredCenters, visibleCount]);
 
   const customSelectStyles = {
-    backgroundImage: 'url("data:image/svg+xml,%3csvg xmlns=\'http://www.w3.org/2000/svg\' fill=\'none\' viewBox=\'0 0 20 20\'%3e%3cpath stroke=\'%236b7280\' stroke-linecap=\'round\' stroke-linejoin=\'round\' stroke-width=\'1.5\' d=\'M6 8l4 4 4-4\'/%3e%3c/svg%3e")',
+    backgroundImage:
+      "url(\"data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3e%3cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3e%3c/svg%3e\")",
     backgroundPosition: 'right 0.75rem center',
     backgroundRepeat: 'no-repeat',
-    backgroundSize: '1.5em 1.5em'
+    backgroundSize: '1.5em 1.5em',
   };
 
   const getLocalizedType = (type: string) => {
@@ -350,41 +543,76 @@ export default function Directory({ initialCenters, totalCount }: DirectoryProps
     return lvl;
   };
 
+  const displayTotalCount = isFullDataLoaded ? filteredCenters.length : totalCount || filteredCenters.length;
+
   return (
-    <div className={`flex flex-col ${viewMode === 'map' ? 'h-[calc(100vh-80px)]' : 'min-h-[calc(100vh-80px)]'}`}>
+    <div
+      id="buscador"
+      className={`flex flex-col ${viewMode === 'map' ? 'h-[calc(100vh-80px)]' : 'min-h-[calc(100vh-80px)]'}`}
+    >
+      {/* Isolated URL searchParams synchronization */}
+      <Suspense fallback={null}>
+        <UrlParamsReader onSync={handleUrlSync} />
+      </Suspense>
+
+      {/* Non-blocking Toast notification */}
+      {toastMessage && (
+        <div className="fixed top-24 right-4 z-50 animate-fade-in-up">
+          <div className="flex items-center gap-2 px-4 py-3 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-xl text-xs sm:text-sm font-bold border border-white/10">
+            <Check className="w-4 h-4 text-emerald-400 dark:text-emerald-600 shrink-0" />
+            <span>{toastMessage}</span>
+          </div>
+        </div>
+      )}
+
       {viewMode === 'list' && (
-        <div className="text-center pt-12 pb-8 px-4 shrink-0 max-w-4xl mx-auto animate-fade-in-up">
-          <h2 className="text-4xl md:text-5xl font-black tracking-tight text-gray-900 dark:text-white mb-4 leading-tight">
+        <div className="text-center pt-10 sm:pt-12 pb-6 sm:pb-8 px-4 shrink-0 max-w-4xl mx-auto animate-fade-in-up">
+          <h1 className="text-3xl sm:text-4xl md:text-5xl font-black tracking-tight text-gray-900 dark:text-white mb-4 leading-tight">
             {t.hero.title1} <br className="hidden sm:inline" />
             <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#114b5f] via-[#d38c28] to-[#e59829] dark:from-primary-400 dark:via-amber-400 dark:to-amber-300">
               {t.hero.title2}
             </span>
-          </h2>
-          <p className="text-base md:text-lg text-gray-600 dark:text-gray-400 leading-relaxed font-medium">
+          </h1>
+          <p className="text-sm sm:text-base md:text-lg text-gray-600 dark:text-gray-400 leading-relaxed font-medium">
             {t.hero.subtitle}
           </p>
         </div>
       )}
-      
+
       {/* Search and Filters Bar */}
       <div data-google-ad-ignore="true" className="p-4 shrink-0 transition-colors z-10 relative bg-transparent">
         <div className="max-w-7xl mx-auto">
-          <div className="relative glass-panel rounded-2xl p-6 transition-all">
-            {/* Decorative top border matching logo colors (Teal to Orange) */}
+          <div className="relative glass-panel rounded-2xl p-5 sm:p-6 transition-all">
             <div className="absolute top-0 left-0 w-full h-[3px] bg-gradient-to-r from-[#114b5f] via-[#d38c28] to-[#f59e0b] rounded-t-2xl"></div>
+
             <div className="flex flex-wrap gap-3 items-stretch">
-              <div className="relative flex-grow min-w-[200px]">
+              <div className="relative flex-grow min-w-[220px]">
                 <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-gray-400" />
                 <input
+                  id="main-search-input"
                   type="text"
-                  placeholder={t.search.centerPlaceholder}
-                  className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-200 dark:border-white/10 bg-white/70 dark:bg-slate-900/40 focus:bg-white dark:focus:bg-slate-900/80 text-sm outline-none focus:border-primary-500 focus:ring-4 focus:ring-primary-500/10 transition-all font-semibold text-gray-900 dark:text-white placeholder:text-slate-400 shadow-xs"
+                  placeholder="Colegio, municipio, ciclo FP o siglas (ej. DAW, TCAE, Castellón)..."
+                  className="w-full pl-10 pr-9 py-3 rounded-xl border border-slate-200 dark:border-white/10 bg-white/70 dark:bg-slate-900/40 focus:bg-white dark:focus:bg-slate-900/80 text-sm outline-none focus:border-primary-500 focus:ring-4 focus:ring-primary-500/10 transition-all font-semibold text-gray-900 dark:text-white placeholder:text-slate-400 shadow-xs"
                   value={localQuery}
                   onChange={(e) => setLocalQuery(e.target.value)}
                 />
+                {localQuery && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLocalQuery('');
+                      setQuery('');
+                      updateUrlParam({ q: '' });
+                    }}
+                    aria-label="Limpiar búsqueda"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-white cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
               </div>
-              
-              <div className="relative w-full sm:w-36">
+
+              <div className="relative w-[48%] sm:w-32 grow sm:grow-0">
                 <input
                   type="text"
                   placeholder={t.search.zipPlaceholder}
@@ -393,22 +621,28 @@ export default function Directory({ initialCenters, totalCount }: DirectoryProps
                   onChange={(e) => setLocalZipCode(e.target.value)}
                 />
               </div>
-              
-              <button 
+
+              <button
+                type="button"
                 onClick={handleLocationClick}
-                className={`flex items-center justify-center gap-2 px-5 py-3 rounded-xl border transition-all text-sm font-bold whitespace-nowrap shadow-xs hover:-translate-y-0.5 active:translate-y-0 cursor-pointer ${
-                  userLocation 
-                    ? 'border-amber-500/50 bg-amber-500/15 text-amber-700 dark:text-amber-400 hover:bg-amber-500/25' 
-                    : isLocating 
-                      ? 'border-amber-500/50 bg-amber-500/15 text-amber-700 dark:text-amber-400' 
+                className={`flex items-center justify-center gap-2 px-4 sm:px-5 py-3 rounded-xl border transition-all text-sm font-bold whitespace-nowrap shadow-xs hover:-translate-y-0.5 active:translate-y-0 cursor-pointer ${
+                  userLocation
+                    ? 'border-amber-500/50 bg-amber-500/15 text-amber-700 dark:text-amber-400 hover:bg-amber-500/25'
+                    : isLocating
+                      ? 'border-amber-500/50 bg-amber-500/15 text-amber-700 dark:text-amber-400'
                       : 'border-slate-200 dark:border-white/10 bg-white/70 dark:bg-white/5 hover:bg-white dark:hover:bg-white/10 text-gray-700 dark:text-gray-300'
                 }`}
               >
-                <Navigation className={`w-4 h-4 ${isLocating ? 'animate-pulse' : ''}`} /> 
-                {isLocating ? t.search.locating : userLocation ? t.search.locationActive : t.search.myLocation}
+                <Navigation className={`w-4 h-4 ${isLocating ? 'animate-pulse' : ''}`} />
+                {isLocating
+                  ? t.search.locating
+                  : userLocation
+                    ? t.search.locationActive
+                    : t.search.myLocation}
               </button>
-              
-              <button 
+
+              <button
+                type="button"
                 onClick={handleShare}
                 className="hidden sm:flex items-center justify-center w-12 rounded-xl border border-slate-200 dark:border-white/10 bg-white/70 dark:bg-white/5 hover:bg-white dark:hover:bg-white/10 text-gray-500 dark:text-gray-400 transition-all shadow-xs hover:-translate-y-0.5 cursor-pointer"
                 title={t.search.shareTitle}
@@ -419,16 +653,26 @@ export default function Directory({ initialCenters, totalCount }: DirectoryProps
 
               <div className="flex bg-slate-200/60 dark:bg-white/5 p-1 rounded-xl transition-all border border-slate-200/50 dark:border-white/5 shrink-0">
                 <button
-                  onClick={() => setParam('view', 'list')}
-                  className={`flex-1 md:flex-none flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-bold uppercase tracking-wider transition-all cursor-pointer ${viewMode === 'list' ? 'bg-gradient-to-r from-amber-500 to-amber-600 text-white shadow-xs border border-amber-400/30' : 'text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'}`}
+                  type="button"
+                  onClick={() => handleViewChange('list')}
+                  className={`flex-1 md:flex-none flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-bold uppercase tracking-wider transition-all cursor-pointer ${
+                    viewMode === 'list'
+                      ? 'bg-gradient-to-r from-amber-500 to-amber-600 text-white shadow-xs border border-amber-400/30'
+                      : 'text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'
+                  }`}
                   aria-label={t.search.listView}
                   title={t.search.listView}
                 >
                   <ListIcon className="h-4 w-4" />
                 </button>
                 <button
-                  onClick={() => setParam('view', 'map')}
-                  className={`flex-1 md:flex-none flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-bold uppercase tracking-wider transition-all cursor-pointer ${viewMode === 'map' ? 'bg-gradient-to-r from-amber-500 to-amber-600 text-white shadow-xs border border-amber-400/30' : 'text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'}`}
+                  type="button"
+                  onClick={() => handleViewChange('map')}
+                  className={`flex-1 md:flex-none flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-bold uppercase tracking-wider transition-all cursor-pointer ${
+                    viewMode === 'map'
+                      ? 'bg-gradient-to-r from-amber-500 to-amber-600 text-white shadow-xs border border-amber-400/30'
+                      : 'text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'
+                  }`}
                   aria-label={t.search.mapView}
                   title={t.search.mapView}
                 >
@@ -437,124 +681,269 @@ export default function Directory({ initialCenters, totalCount }: DirectoryProps
               </div>
             </div>
 
-            {/* Quick Public / Private Toggle Pills */}
-            <div className="flex items-center gap-2 mt-4 pt-4 border-t border-slate-200/40 dark:border-white/5 flex-wrap">
-              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mr-1">
-                {t.filters.centerType}
-              </span>
-              <button
-                type="button"
-                onClick={() => setParam('tit', '')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                  !selectedTitularidad
-                    ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-xs'
-                    : 'bg-white/60 dark:bg-white/5 text-gray-600 dark:text-gray-300 hover:bg-white dark:hover:bg-white/10 border border-slate-200/60 dark:border-white/10'
-                }`}
-              >
-                {t.filters.all}
-              </button>
-              <button
-                type="button"
-                onClick={() => setParam('tit', 'Público')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                  selectedTitularidad === 'Público'
-                    ? 'bg-primary-600 text-white shadow-xs'
-                    : 'bg-white/60 dark:bg-white/5 text-gray-700 dark:text-gray-300 hover:bg-white dark:hover:bg-white/10 border border-slate-200/60 dark:border-white/10'
-                }`}
-              >
-                <span className="w-2 h-2 rounded-full bg-primary-400 inline-block"></span>
-                {t.filters.public}
-              </button>
-              <button
-                type="button"
-                onClick={() => setParam('tit', 'Privado')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                  selectedTitularidad === 'Privado'
-                    ? 'bg-amber-600 text-white shadow-xs'
-                    : 'bg-white/60 dark:bg-white/5 text-gray-700 dark:text-gray-300 hover:bg-white dark:hover:bg-white/10 border border-slate-200/60 dark:border-white/10'
-                }`}
-              >
-                <span className="w-2 h-2 rounded-full bg-amber-400 inline-block"></span>
-                {t.filters.private}
-              </button>
-              <button
-                type="button"
-                onClick={() => setParam('tit', 'Concertado')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                  selectedTitularidad === 'Concertado'
-                    ? 'bg-purple-600 text-white shadow-xs'
-                    : 'bg-white/60 dark:bg-white/5 text-gray-700 dark:text-gray-300 hover:bg-white dark:hover:bg-white/10 border border-slate-200/60 dark:border-white/10'
-                }`}
-              >
-                <span className="w-2 h-2 rounded-full bg-purple-400 inline-block"></span>
-                {t.filters.concerted}
-              </button>
-              <button
-                type="button"
-                onClick={() => setParam('tit', 'privado_todos')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                  selectedTitularidad === 'privado_todos'
-                    ? 'bg-gradient-to-r from-amber-600 to-purple-600 text-white shadow-xs'
-                    : 'bg-white/60 dark:bg-white/5 text-gray-700 dark:text-gray-300 hover:bg-white dark:hover:bg-white/10 border border-slate-200/60 dark:border-white/10'
-                }`}
-              >
-                {t.filters.privateAndConcerted}
-              </button>
+            {/* Distance Radius Pills when Geolocation is Active */}
+            {userLocation && (
+              <div className="flex items-center gap-2 mt-3 pt-3 border-t border-amber-500/20 flex-wrap animate-fade-in-up">
+                <span className="text-[11px] font-bold text-amber-700 dark:text-amber-400 uppercase tracking-wider mr-1 flex items-center gap-1">
+                  <Navigation className="w-3 h-3" />
+                  Radio desde tu ubicación:
+                </span>
+                {[
+                  { label: 'Sin límite', km: 0 },
+                  { label: '≤ 2 km', km: 2 },
+                  { label: '≤ 5 km', km: 5 },
+                  { label: '≤ 10 km', km: 10 },
+                  { label: '≤ 25 km', km: 25 },
+                ].map((opt) => (
+                  <button
+                    key={opt.km}
+                    type="button"
+                    onClick={() => setMaxRadiusKm(opt.km)}
+                    className={`px-3 py-1 rounded-full text-xs font-bold transition-all cursor-pointer ${
+                      maxRadiusKm === opt.km
+                        ? 'bg-amber-500 text-white shadow-xs'
+                        : 'bg-amber-500/10 text-amber-800 dark:text-amber-300 hover:bg-amber-500/20 border border-amber-500/25'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Quick Public / Private / Favorites Toggle Pills */}
+            <div className="flex items-center justify-between gap-2 mt-4 pt-4 border-t border-slate-200/40 dark:border-white/5 flex-wrap">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mr-1">
+                  {t.filters.centerType}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleTitularidadChange('')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                    !selectedTitularidad
+                      ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-xs'
+                      : 'bg-white/60 dark:bg-white/5 text-gray-600 dark:text-gray-300 hover:bg-white dark:hover:bg-white/10 border border-slate-200/60 dark:border-white/10'
+                  }`}
+                >
+                  {t.filters.all}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleTitularidadChange('Público')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                    selectedTitularidad === 'Público'
+                      ? 'bg-primary-600 text-white shadow-xs'
+                      : 'bg-white/60 dark:bg-white/5 text-gray-700 dark:text-gray-300 hover:bg-white dark:hover:bg-white/10 border border-slate-200/60 dark:border-white/10'
+                  }`}
+                >
+                  <span className="w-2 h-2 rounded-full bg-primary-400 inline-block"></span>
+                  {t.filters.public}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleTitularidadChange('Privado')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                    selectedTitularidad === 'Privado'
+                      ? 'bg-amber-600 text-white shadow-xs'
+                      : 'bg-white/60 dark:bg-white/5 text-gray-700 dark:text-gray-300 hover:bg-white dark:hover:bg-white/10 border border-slate-200/60 dark:border-white/10'
+                  }`}
+                >
+                  <span className="w-2 h-2 rounded-full bg-amber-400 inline-block"></span>
+                  {t.filters.private}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleTitularidadChange('Concertado')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                    selectedTitularidad === 'Concertado'
+                      ? 'bg-purple-600 text-white shadow-xs'
+                      : 'bg-white/60 dark:bg-white/5 text-gray-700 dark:text-gray-300 hover:bg-white dark:hover:bg-white/10 border border-slate-200/60 dark:border-white/10'
+                  }`}
+                >
+                  <span className="w-2 h-2 rounded-full bg-purple-400 inline-block"></span>
+                  {t.filters.concerted}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleTitularidadChange('privado_todos')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                    selectedTitularidad === 'privado_todos'
+                      ? 'bg-gradient-to-r from-amber-600 to-purple-600 text-white shadow-xs'
+                      : 'bg-white/60 dark:bg-white/5 text-gray-700 dark:text-gray-300 hover:bg-white dark:hover:bg-white/10 border border-slate-200/60 dark:border-white/10'
+                  }`}
+                >
+                  {t.filters.privateAndConcerted}
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setOnlyFavorites((prev) => !prev)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
+                    onlyFavorites
+                      ? 'bg-rose-600 text-white border-rose-500 shadow-xs'
+                      : 'bg-white/60 dark:bg-white/5 text-gray-700 dark:text-gray-300 border-slate-200/60 dark:border-white/10 hover:border-rose-400/50'
+                  }`}
+                >
+                  <Heart
+                    className={`w-3.5 h-3.5 ${
+                      onlyFavorites ? 'fill-white text-white' : 'text-rose-500'
+                    }`}
+                  />
+                  <span>Guardados ({favorites.length})</span>
+                </button>
+
+                {favorites.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setIsComparatorOpen(true)}
+                    className="px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 border border-amber-500/30 transition-all cursor-pointer flex items-center gap-1.5"
+                  >
+                    <Scale className="w-3.5 h-3.5" />
+                    <span>Comparar</span>
+                  </button>
+                )}
+              </div>
             </div>
 
-            {/* Row 2: Categories */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-5 mt-5">
+            {/* Row 2: Province, Municipality Autocomplete, Level, Ownership */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-5">
               <div>
                 <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 tracking-wider uppercase mb-1.5">
                   {t.filters.province}
                 </label>
-                <select 
+                <select
                   className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-white/10 bg-white/70 dark:bg-slate-900/40 focus:bg-white dark:focus:bg-slate-900/80 text-sm outline-none focus:border-primary-500 focus:ring-4 focus:ring-primary-500/10 transition-all font-semibold text-gray-900 dark:text-white appearance-none cursor-pointer shadow-xs"
                   style={customSelectStyles}
                   value={selectedProvince}
-                  onChange={(e) => setParam('prov', e.target.value)}
+                  onChange={(e) => handleProvinceChange(e.target.value)}
                 >
-                  <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="">{t.filters.allProvinces}</option>
-                  <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="ALICANTE/ALACANT">{t.provinces.alicante}</option>
-                  <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="CASTELLÓN/CASTELLÓ">{t.provinces.castellon}</option>
-                  <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="VALENCIA/VALÈNCIA">{t.provinces.valencia}</option>
+                  <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="">
+                    {t.filters.allProvinces}
+                  </option>
+                  <option
+                    className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                    value="ALICANTE/ALACANT"
+                  >
+                    {t.provinces.alicante}
+                  </option>
+                  <option
+                    className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                    value="CASTELLÓN/CASTELLÓ"
+                  >
+                    {t.provinces.castellon}
+                  </option>
+                  <option
+                    className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                    value="VALENCIA/VALÈNCIA"
+                  >
+                    {t.provinces.valencia}
+                  </option>
                 </select>
               </div>
-              
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 tracking-wider uppercase mb-1.5">
+                  Municipio / Localidad
+                </label>
+                <div className="relative">
+                  <input
+                    type="text"
+                    list="cv-municipalities-list"
+                    placeholder="Ej. València, Elx, Gandia..."
+                    value={localMuni}
+                    onChange={(e) => setLocalMuni(e.target.value)}
+                    className="w-full px-4 pr-8 py-3 rounded-xl border border-slate-200 dark:border-white/10 bg-white/70 dark:bg-slate-900/40 focus:bg-white dark:focus:bg-slate-900/80 text-sm outline-none focus:border-primary-500 focus:ring-4 focus:ring-primary-500/10 transition-all font-semibold text-gray-900 dark:text-white placeholder:text-slate-400 shadow-xs"
+                  />
+                  {localMuni && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLocalMuni('');
+                        setSelectedMunicipality('');
+                        updateUrlParam({ muni: '' });
+                      }}
+                      aria-label="Limpiar municipio"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-white cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <datalist id="cv-municipalities-list">
+                    {municipalityOptions.map((m) => (
+                      <option key={m} value={m} />
+                    ))}
+                  </datalist>
+                </div>
+              </div>
+
               <div>
                 <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 tracking-wider uppercase mb-1.5">
                   {t.filters.educationLevel}
                 </label>
-                <select 
+                <select
                   className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-white/10 bg-white/70 dark:bg-slate-900/40 focus:bg-white dark:focus:bg-slate-900/80 text-sm outline-none focus:border-primary-500 focus:ring-4 focus:ring-primary-500/10 transition-all font-semibold text-gray-900 dark:text-white appearance-none cursor-pointer shadow-xs"
                   style={customSelectStyles}
                   value={selectedLevel}
-                  onChange={(e) => setParam('level', e.target.value)}
+                  onChange={(e) => handleLevelChange(e.target.value)}
                 >
-                  <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="">{t.filters.allLevels}</option>
-                  <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="Infantil">{t.levels.infantil}</option>
-                  <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="Primaria">{t.levels.primaria}</option>
-                  <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="ESO">{t.levels.eso}</option>
-                  <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="Bachillerato">{t.levels.bachillerato}</option>
-                  <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="FP">{t.levels.fp}</option>
+                  <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="">
+                    {t.filters.allLevels}
+                  </option>
+                  <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="Infantil">
+                    {t.levels.infantil}
+                  </option>
+                  <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="Primaria">
+                    {t.levels.primaria}
+                  </option>
+                  <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="ESO">
+                    {t.levels.eso}
+                  </option>
+                  <option
+                    className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                    value="Bachillerato"
+                  >
+                    {t.levels.bachillerato}
+                  </option>
+                  <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="FP">
+                    {t.levels.fp}
+                  </option>
                 </select>
               </div>
-              
+
               <div>
                 <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 tracking-wider uppercase mb-1.5">
                   {t.filters.schoolType}
                 </label>
-                <select 
+                <select
                   className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-white/10 bg-white/70 dark:bg-slate-900/40 focus:bg-white dark:focus:bg-slate-900/80 text-sm outline-none focus:border-primary-500 focus:ring-4 focus:ring-primary-500/10 transition-all font-semibold text-gray-900 dark:text-white appearance-none cursor-pointer shadow-xs"
                   style={customSelectStyles}
                   value={selectedTitularidad}
-                  onChange={(e) => setParam('tit', e.target.value)}
+                  onChange={(e) => handleTitularidadChange(e.target.value)}
                 >
-                  <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="">{t.filters.allSchoolTypes}</option>
-                  <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="Público">{t.filters.public}</option>
-                  <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="Privado">{t.filters.private}</option>
-                  <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="Concertado">{t.filters.concerted}</option>
-                  <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="privado_todos">{t.filters.privateAndConcerted}</option>
+                  <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="">
+                    {t.filters.allSchoolTypes}
+                  </option>
+                  <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="Público">
+                    {t.filters.public}
+                  </option>
+                  <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="Privado">
+                    {t.filters.private}
+                  </option>
+                  <option
+                    className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                    value="Concertado"
+                  >
+                    {t.filters.concerted}
+                  </option>
+                  <option
+                    className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                    value="privado_todos"
+                  >
+                    {t.filters.privateAndConcerted}
+                  </option>
                 </select>
               </div>
             </div>
@@ -569,12 +958,12 @@ export default function Directory({ initialCenters, totalCount }: DirectoryProps
                     </label>
                     <div className="relative">
                       <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-amber-500 dark:text-amber-500" />
-                      <input 
-                        type="text" 
-                        placeholder={t.filters.fpCyclePlaceholder}
-                        className="w-full pl-9 pr-4 py-3 rounded-xl border border-amber-500/30 dark:border-amber-500/10 bg-amber-500/5 dark:bg-amber-950/15 focus:bg-white dark:focus:bg-gray-950 text-sm outline-none focus:border-amber-500 focus:ring-4 focus:ring-amber-500/10 transition-all font-semibold text-gray-900 dark:text-white placeholder:text-amber-500/70" 
-                        value={localCycleQuery} 
-                        onChange={(e) => setLocalCycleQuery(e.target.value)} 
+                      <input
+                        type="text"
+                        placeholder="Ej. DAW, DAM, Enfermería, Robótica..."
+                        className="w-full pl-9 pr-4 py-3 rounded-xl border border-amber-500/30 dark:border-amber-500/10 bg-amber-500/5 dark:bg-amber-950/15 focus:bg-white dark:focus:bg-gray-950 text-sm outline-none focus:border-amber-500 focus:ring-4 focus:ring-amber-500/10 transition-all font-semibold text-gray-900 dark:text-white placeholder:text-amber-500/70"
+                        value={localCycleQuery}
+                        onChange={(e) => setLocalCycleQuery(e.target.value)}
                       />
                     </div>
                   </div>
@@ -582,15 +971,32 @@ export default function Directory({ initialCenters, totalCount }: DirectoryProps
                     <label className="block text-[11px] font-bold text-amber-600 dark:text-amber-500 tracking-wider uppercase mb-1.5">
                       {t.filters.fpFamily}
                     </label>
-                    <select 
+                    <select
                       className="w-full px-4 py-3 rounded-xl border border-amber-500/40 bg-amber-500/5 dark:bg-amber-950/15 text-sm outline-none focus:ring-4 focus:ring-amber-500/10 transition-all font-bold text-amber-900 dark:text-amber-300 appearance-none cursor-pointer"
-                      style={{ backgroundImage: 'url("data:image/svg+xml,%3csvg xmlns=\'http://www.w3.org/2000/svg\' fill=\'none\' viewBox=\'0 0 20 20\'%3e%3cpath stroke=\'%23f59e0b\' stroke-linecap=\'round\' stroke-linejoin=\'round\' stroke-width=\'2\' d=\'M6 8l4 4 4-4\'/%3e%3c/svg%3e")', backgroundPosition: 'right 0.75rem center', backgroundRepeat: 'no-repeat', backgroundSize: '1.5em 1.5em' }}
+                      style={{
+                        backgroundImage:
+                          "url(\"data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3e%3cpath stroke='%23f59e0b' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M6 8l4 4 4-4'/%3e%3c/svg%3e\")",
+                        backgroundPosition: 'right 0.75rem center',
+                        backgroundRepeat: 'no-repeat',
+                        backgroundSize: '1.5em 1.5em',
+                      }}
                       value={selectedFamily}
-                      onChange={(e) => setParam('family', e.target.value)}
+                      onChange={(e) => {
+                        setSelectedFamily(e.target.value);
+                        updateUrlParam({ family: e.target.value });
+                      }}
                     >
-                      <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="">{t.filters.allFamilies}</option>
-                      {allFamilies.map(family => (
-                        <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" key={family} value={family}>{family}</option>
+                      <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="">
+                        {t.filters.allFamilies}
+                      </option>
+                      {allFamilies.map((family) => (
+                        <option
+                          className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                          key={family}
+                          value={family}
+                        >
+                          {family}
+                        </option>
                       ))}
                     </select>
                   </div>
@@ -598,125 +1004,219 @@ export default function Directory({ initialCenters, totalCount }: DirectoryProps
                     <label className="block text-[11px] font-bold text-amber-600 dark:text-amber-500 tracking-wider uppercase mb-1.5">
                       {t.filters.fpGrade}
                     </label>
-                    <select 
+                    <select
                       className="w-full px-4 py-3 rounded-xl border border-amber-500/30 dark:border-amber-500/10 bg-amber-500/5 dark:bg-amber-950/15 text-sm outline-none focus:border-amber-500 focus:ring-4 focus:ring-amber-500/10 transition-all font-semibold text-gray-900 dark:text-white appearance-none cursor-pointer"
-                      style={{ backgroundImage: 'url("data:image/svg+xml,%3csvg xmlns=\'http://www.w3.org/2000/svg\' fill=\'none\' viewBox=\'0 0 20 20\'%3e%3cpath stroke=\'%23fbbf24\' stroke-linecap=\'round\' stroke-linejoin=\'round\' stroke-width=\'1.5\' d=\'M6 8l4 4 4-4\'/%3e%3c/svg%3e")', backgroundPosition: 'right 0.75rem center', backgroundRepeat: 'no-repeat', backgroundSize: '1.5em 1.5em' }}
+                      style={{
+                        backgroundImage:
+                          "url(\"data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3e%3cpath stroke='%23fbbf24' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3e%3c/svg%3e\")",
+                        backgroundPosition: 'right 0.75rem center',
+                        backgroundRepeat: 'no-repeat',
+                        backgroundSize: '1.5em 1.5em',
+                      }}
                       value={selectedFpGrade}
-                      onChange={(e) => setParam('fp', e.target.value)}
+                      onChange={(e) => {
+                        setSelectedFpGrade(e.target.value);
+                        updateUrlParam({ fp: e.target.value });
+                      }}
                     >
-                      <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="">{t.filters.allGrades}</option>
-                      <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="FP Básica">{t.fpGrades.basica}</option>
-                      <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="Grado Medio">{t.fpGrades.medio}</option>
-                      <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="Grado Superior">{t.fpGrades.superior}</option>
+                      <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="">
+                        {t.filters.allGrades}
+                      </option>
+                      <option
+                        className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                        value="FP Básica"
+                      >
+                        {t.fpGrades.basica}
+                      </option>
+                      <option
+                        className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                        value="Grado Medio"
+                      >
+                        {t.fpGrades.medio}
+                      </option>
+                      <option
+                        className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                        value="Grado Superior"
+                      >
+                        {t.fpGrades.superior}
+                      </option>
                     </select>
                   </div>
                 </div>
               </div>
             )}
 
-            {/* Clear filters row */}
-            {activeFiltersCount > 0 && (
-              <div className="mt-4 flex justify-center animate-fade-in-up">
-                <button 
+            {/* Status & Clear filters row */}
+            <div className="mt-4 pt-3 border-t border-slate-200/30 dark:border-white/5 flex items-center justify-between gap-3 flex-wrap">
+              <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                {activeFiltersCount > 0
+                  ? `${filteredCenters.length} centros encontrados`
+                  : `${displayTotalCount} centros educativos oficiales en la Comunitat Valenciana`}
+              </p>
+
+              {activeFiltersCount > 0 && (
+                <button
+                  type="button"
                   onClick={clearAllFilters}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-rose-200/50 dark:border-rose-900/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-400 text-xs font-bold transition-all cursor-pointer hover:shadow-sm"
                 >
-                  {t.filters.clearFilters} {activeFiltersCount} {activeFiltersCount === 1 ? t.filters.clearFilterSingular : t.filters.clearFilterPlural} <X className="w-3.5 h-3.5" />
+                  {t.filters.clearFilters} {activeFiltersCount}{' '}
+                  {activeFiltersCount === 1
+                    ? t.filters.clearFilterSingular
+                    : t.filters.clearFilterPlural}{' '}
+                  <X className="w-3.5 h-3.5" />
                 </button>
-              </div>
-            )}
+              )}
+            </div>
           </div>
         </div>
       </div>
 
       {/* Main Content Area */}
-      <div className={`flex-grow flex bg-transparent transition-colors ${viewMode === 'map' ? 'overflow-hidden' : ''}`}>
+      <div
+        className={`flex-grow flex bg-transparent transition-colors ${
+          viewMode === 'map' ? 'overflow-hidden' : ''
+        }`}
+      >
         <div className="max-w-7xl mx-auto w-full h-full p-4 flex">
           {viewMode === 'list' ? (
             <div className="w-full pb-10">
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {visibleCenters.map(center => (
-                  <div key={center.id} className="glass-card group relative rounded-2xl overflow-hidden flex flex-col h-full animate-fade-in-up">
-                    <div className="absolute top-0 left-0 w-full h-[3px] bg-gradient-to-r from-[#114b5f] via-[#d38c28] to-[#f59e0b]"></div>
-                    
-                    <div className="p-6 flex-grow flex flex-col pt-7">
-                      <div className="flex justify-between items-start mb-4">
-                         <div className="flex items-center gap-1.5 flex-wrap">
-                           <span className="px-3 py-1 rounded-full text-[10px] font-bold tracking-wide uppercase border border-slate-200/50 dark:border-white/10 bg-white/40 dark:bg-white/5 text-gray-700 dark:text-gray-300 flex items-center gap-1">
-                             <Building className="w-3 h-3" />
-                             {getLocalizedType(center.type)}
-                           </span>
-                           {center.hasCustomUrl && (
-                             <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 uppercase tracking-wider flex items-center gap-1 shadow-2xs">
-                               <Globe className="w-2.5 h-2.5" />
-                               {t.cards.ownWebsite}
-                             </span>
-                           )}
-                         </div>
-                         
-                         {center.distance !== undefined && (
-                           <span className="px-2.5 py-1 rounded-full text-[10px] font-bold tracking-wide uppercase bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 flex items-center gap-1 border border-emerald-500/20 dark:border-emerald-500/10">
-                             <Navigation className="w-3 h-3" />
-                             {center.distance < 1 ? Math.round(center.distance * 1000) + ' m' : center.distance.toFixed(1) + ' km'}
-                           </span>
-                         )}
-                      </div>
-                      
-                      <div className="mb-5 flex flex-col justify-center min-h-[4rem]">
-                        <h3 className="text-xl font-black text-gray-900 dark:text-white group-hover:text-amber-600 dark:group-hover:text-amber-400 transition-colors line-clamp-2 tracking-tight leading-none">{formatSchoolName(center.name)}</h3>
-                      </div>
-                      
-                      <div className="space-y-3 mb-6 flex-grow">
-                        <div className="flex items-start gap-3 text-gray-600 dark:text-gray-400 group/item">
-                          <div className="p-1.5 bg-gradient-to-r from-amber-500 to-amber-600 rounded-md shrink-0 mt-0.5 shadow-xs">
-                            <MapPin className="w-4 h-4 text-white" />
+                {visibleCenters.map((center) => {
+                  const saved = isFavorite(center.id);
+                  const slug = getCenterSlug(center);
+
+                  return (
+                    <article
+                      key={center.id}
+                      className="glass-card group relative rounded-2xl overflow-hidden flex flex-col h-full animate-fade-in-up"
+                    >
+                      <div className="absolute top-0 left-0 w-full h-[3px] bg-gradient-to-r from-[#114b5f] via-[#d38c28] to-[#f59e0b]"></div>
+
+                      <div className="p-6 flex-grow flex flex-col pt-7">
+                        <div className="flex justify-between items-start gap-2 mb-4">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="px-3 py-1 rounded-full text-[10px] font-bold tracking-wide uppercase border border-slate-200/50 dark:border-white/10 bg-white/40 dark:bg-white/5 text-gray-700 dark:text-gray-300 flex items-center gap-1">
+                              <Building className="w-3 h-3" />
+                              {getLocalizedType(center.type)}
+                            </span>
+                            {center.hasCustomUrl && (
+                              <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 uppercase tracking-wider flex items-center gap-1 shadow-2xs">
+                                <Globe className="w-2.5 h-2.5" />
+                                {t.cards.ownWebsite}
+                              </span>
+                            )}
                           </div>
-                          <p className="text-[15px] font-medium leading-relaxed line-clamp-2">
-                            <span className="font-bold text-amber-700 dark:text-amber-400 block text-xs uppercase tracking-wider mb-0.5 opacity-80">
-                              {t.cards.location}
-                            </span>
-                            {formatLocationName(center.municipality)} <span className="text-gray-400 dark:text-gray-500 font-normal">({formatLocationName(center.province)})</span>
-                          </p>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {center.distance !== undefined && (
+                              <span className="px-2.5 py-1 rounded-full text-[10px] font-bold tracking-wide uppercase bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 flex items-center gap-1 border border-emerald-500/20 dark:border-emerald-500/10">
+                                <Navigation className="w-3 h-3" />
+                                {center.distance < 1
+                                  ? Math.round(center.distance * 1000) + ' m'
+                                  : center.distance.toFixed(1) + ' km'}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => toggleFavorite(center.id)}
+                              aria-label={saved ? 'Quitar de guardados' : 'Guardar para comparar'}
+                              title={saved ? 'Quitar de guardados' : 'Guardar para comparar'}
+                              className={`p-2 rounded-full border transition-all cursor-pointer ${
+                                saved
+                                  ? 'bg-rose-500/15 border-rose-500/30 text-rose-500'
+                                  : 'bg-white/60 dark:bg-white/5 border-slate-200/60 dark:border-white/10 text-gray-400 hover:text-rose-500 hover:border-rose-400/40'
+                              }`}
+                            >
+                              <Heart className={`w-3.5 h-3.5 ${saved ? 'fill-rose-500' : ''}`} />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="mb-4 flex flex-col justify-center min-h-[3.5rem]">
+                          <h2 className="text-xl font-black text-gray-900 dark:text-white group-hover:text-amber-600 dark:group-hover:text-amber-400 transition-colors line-clamp-2 tracking-tight leading-snug">
+                            <Link href={`/centro/${slug}`}>{formatSchoolName(center.name)}</Link>
+                          </h2>
+                        </div>
+
+                        <div className="space-y-3 mb-5 flex-grow">
+                          <div className="flex items-start gap-3 text-gray-600 dark:text-gray-400">
+                            <div className="p-1.5 bg-gradient-to-r from-amber-500 to-amber-600 rounded-md shrink-0 mt-0.5 shadow-xs">
+                              <MapPin className="w-4 h-4 text-white" />
+                            </div>
+                            <p className="text-sm font-medium leading-relaxed line-clamp-2">
+                              <span className="font-bold text-gray-800 dark:text-gray-200 block">
+                                {formatLocationName(center.municipality)}{' '}
+                                <span className="text-gray-400 dark:text-gray-500 font-normal">
+                                  ({formatLocationName(center.province)})
+                                </span>
+                              </span>
+                              <span className="text-xs text-gray-500 dark:text-gray-400">
+                                {formatLocationName(center.address)}
+                              </span>
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="pt-4 border-t border-slate-200/30 dark:border-white/5">
+                          <div className="flex flex-wrap gap-1.5">
+                            {center.levels.map((lvl) => (
+                              <span
+                                key={lvl}
+                                className="px-2.5 py-1 bg-amber-500/10 text-amber-800 dark:text-amber-300 text-xs font-bold rounded-md border border-amber-500/20 dark:border-amber-500/10 shadow-xs"
+                              >
+                                {getLocalizedLevel(lvl)}
+                              </span>
+                            ))}
+                            {center.fpCycles && center.fpCycles.length > 0 && (
+                              <span className="px-2 py-1 bg-rose-500/10 text-rose-700 dark:text-rose-300 text-xs font-bold rounded-md border border-rose-500/20">
+                                {center.fpCycles.length} ciclos FP
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
-                      
-                      <div className="pt-4 border-t border-slate-200/30 dark:border-white/5">
-                        <div className="flex flex-wrap gap-2">
-                          {center.levels.map(lvl => (
-                            <span key={lvl} className="px-2.5 py-1 bg-amber-500/10 text-amber-800 dark:text-amber-300 text-xs font-bold rounded-md border border-amber-500/20 dark:border-amber-500/10 shadow-xs">
-                              {getLocalizedLevel(lvl)}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                    
-                    <div className="p-4 bg-slate-550/10 dark:bg-white/5 border-t border-slate-200/30 dark:border-white/5 mt-auto flex gap-2">
-                      <Link href={`/centro/${getCenterSlug(center)}`} className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-bold bg-gradient-to-r from-amber-500 via-[#d38c28] to-amber-600 hover:from-amber-600 hover:to-amber-700 text-white shadow-md shadow-amber-500/20 hover:shadow-amber-500/35 hover:-translate-y-0.5 active:translate-y-0 transition-all duration-200 cursor-pointer">
-                        {t.cards.exploreCenter}
-                        <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
-                      </Link>
-                      {center.url && (
-                        <a
-                          href={center.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          title={center.hasCustomUrl ? t.cards.openWebsite : t.cards.openOfficialWeb}
-                          className="flex items-center justify-center px-3.5 rounded-xl border border-slate-200/60 dark:border-white/10 bg-white/70 dark:bg-white/5 hover:bg-white dark:hover:bg-white/10 text-gray-600 dark:text-gray-300 hover:text-primary-600 dark:hover:text-primary-400 transition-all shadow-xs hover:-translate-y-0.5 cursor-pointer"
+
+                      <div className="p-4 bg-slate-50/70 dark:bg-white/5 border-t border-slate-200/30 dark:border-white/5 mt-auto flex gap-2">
+                        <Link
+                          href={`/centro/${slug}`}
+                          className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-bold bg-gradient-to-r from-amber-500 via-[#d38c28] to-amber-600 hover:from-amber-600 hover:to-amber-700 text-white shadow-md shadow-amber-500/20 hover:shadow-amber-500/35 hover:-translate-y-0.5 active:translate-y-0 transition-all duration-200 cursor-pointer"
                         >
-                          <Globe className="w-4 h-4" />
-                        </a>
-                      )}
-                    </div>
-                  </div>
-                ))}
+                          {t.cards.exploreCenter}
+                          <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
+                        </Link>
+                        {center.url && (
+                          <a
+                            href={center.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            title={center.hasCustomUrl ? t.cards.openWebsite : t.cards.openOfficialWeb}
+                            className="flex items-center justify-center px-3.5 rounded-xl border border-slate-200/60 dark:border-white/10 bg-white/70 dark:bg-white/5 hover:bg-white dark:hover:bg-white/10 text-gray-600 dark:text-gray-300 hover:text-primary-600 dark:hover:text-primary-400 transition-all shadow-xs hover:-translate-y-0.5 cursor-pointer"
+                          >
+                            <Globe className="w-4 h-4" />
+                          </a>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+
                 {filteredCenters.length === 0 && (
                   <div className="col-span-full py-20 text-center text-gray-500 dark:text-gray-400">
                     <div className="w-20 h-20 bg-slate-200/50 dark:bg-white/5 rounded-full flex items-center justify-center mx-auto mb-4 border border-slate-300/30 dark:border-white/10">
                       <GraduationCap className="h-10 w-10 text-gray-400 dark:text-gray-500" />
                     </div>
-                    <h3 className="text-lg font-bold text-gray-900 dark:text-white mb-2">{t.cards.noCentersFound}</h3>
-                    <p>{t.cards.tryChangingFilters}</p>
+                    <h3 className="text-lg font-bold text-gray-900 dark:text-white mb-2">
+                      {t.cards.noCentersFound}
+                    </h3>
+                    <p className="mb-4">{t.cards.tryChangingFilters}</p>
+                    <button
+                      type="button"
+                      onClick={clearAllFilters}
+                      className="px-4 py-2 rounded-xl bg-primary-600 text-white text-xs font-bold cursor-pointer"
+                    >
+                      Restablecer filtros
+                    </button>
                   </div>
                 )}
               </div>
@@ -730,7 +1230,13 @@ export default function Directory({ initialCenters, totalCount }: DirectoryProps
                       .replace('{total}', String(filteredCenters.length))}
                   </p>
                   <button
-                    onClick={() => setVisibleCount(prev => prev + 24)}
+                    type="button"
+                    onClick={() =>
+                      setPagination({
+                        key: filterSignature,
+                        count: visibleCount + 24,
+                      })
+                    }
                     className="px-6 py-3 rounded-xl font-bold text-sm bg-white/80 dark:bg-white/10 hover:bg-white dark:hover:bg-white/15 text-gray-900 dark:text-white border border-slate-200 dark:border-white/10 shadow-sm hover:shadow-md transition-all cursor-pointer flex items-center gap-2 hover:-translate-y-0.5 active:translate-y-0"
                   >
                     <span>{t.cards.loadMoreCenters}</span>
@@ -741,7 +1247,7 @@ export default function Directory({ initialCenters, totalCount }: DirectoryProps
             </div>
           ) : (
             <div className="w-full h-full glass-panel rounded-2xl overflow-hidden animate-fade-in-up">
-              <MapWrapper centers={filteredCenters} />
+              <MapWrapper centers={filteredCenters} eager />
             </div>
           )}
         </div>

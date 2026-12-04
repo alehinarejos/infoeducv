@@ -156,20 +156,49 @@ const FP_CYCLE_ACRONYMS: Record<string, string> = {
   'acondicionamiento físico': 'TSAF',
   'administración y finanzas': 'AF',
   'gestión administrativa': 'GA',
+  'asistencia a la dirección': 'AD',
   'atención a personas en situación de dependencia': 'TAPSD',
   'integración social': 'TIS',
   'educación infantil': 'TEI',
   'animación sociocultural y turística': 'TASOCT',
+  'promoción de igualdad de género': 'TPIG',
   'laboratorio clínico y biomédico': 'LCB',
   'imagen para el diagnóstico y medicina nuclear': 'IDMN',
   'anatomía patológica y citodiagnóstico': 'APC',
+  'higiene bucodental': 'HBD',
+  'dietética': 'TSD',
+  'farmacia y parafarmacia': 'FPF',
   'emergencias sanitarias': 'TES',
   'automatización y robótica industrial': 'ARI',
   'instalaciones eléctricas y automáticas': 'IEA',
   'sistemas electrotécnicos y automatizados': 'SEA',
   'sistemas de telecomunicaciones e informáticos': 'STI',
+  'mantenimiento electrónico': 'ME',
   'inteligencia artificial y big data': 'IABD',
   'ciberseguridad en entornos de las tecnologías de la información': 'CETI',
+  'desarrollo de videojuegos y realidad virtual': 'DVRV',
+  'marketing y publicidad': 'MP',
+  'gestión de ventas y espacios comerciales': 'GVEC',
+  'comercio internacional': 'CI',
+  'transporte y logística': 'TL',
+  'actividades comerciales': 'AC',
+  'dirección de cocina': 'DC',
+  'cocina y gastronomía': 'CG',
+  'gestión de alojamientos turísticos': 'GAT',
+  'guía, información y asistencias turísticas': 'GIAT',
+  'agencias de viajes y gestión de eventos': 'AVGE',
+  'automoción': 'AUTO',
+  'electromecánica de vehículos automóviles': 'EVA',
+  'mecatrónica industrial': 'MI',
+  'programación de la producción en fabricación mecánica': 'PPFM',
+  'mecanizado': 'MEC',
+  'estética integral y bienestar': 'EIB',
+  'estilismo y dirección de peluquería': 'EDP',
+  'peluquería y cosmética capilar': 'PCC',
+  'realización de proyectos audiovisuales y espectáculos': 'RPAE',
+  'sonido para audiovisuales y espectáculos': 'SAE',
+  'iluminación, captación y tratamiento de imagen': 'ICTI',
+  'animaciones 3d, juegos y entornos interactivos': 'A3D',
 };
 
 /**
@@ -224,7 +253,25 @@ export function getCenterSlug(center: { id: string; name: string; municipality?:
 }
 
 export function getMunicipalitySlug(municipality: string): string {
-  return cleanTextForSlug(municipality);
+  return cleanTextForSlug(formatLocationName(municipality));
+}
+
+/**
+ * Normalizes any text for accent-insensitive, case-insensitive, and inverted-article-aware search.
+ * Example: "POBLA DE VALLBONA (LA)" -> "la pobla de vallbona puebla pobla de vallbona"
+ * Example: "CASTELLÓ DE LA PLANA" -> "castello de la plana"
+ */
+export function normalizeForSearch(text: string): string {
+  if (!text) return '';
+  const formatted = formatLocationName(text);
+  const combined = formatted !== text ? `${formatted} ${text}` : text;
+  return combined
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 export function getProvinceSlug(province: string): string {

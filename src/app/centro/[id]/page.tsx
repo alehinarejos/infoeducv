@@ -2,7 +2,16 @@ import { notFound, permanentRedirect } from 'next/navigation';
 import { Metadata } from 'next';
 import { getCenters } from '@/lib/api';
 import CentroDetail from '@/components/CentroDetail';
-import { extractIdFromSlug, getCenterSlug } from '@/lib/slug';
+import {
+  extractIdFromSlug,
+  formatLocationName,
+  formatSchoolName,
+  getCenterSlug,
+  getFpCycleAcronym,
+  getMunicipalitySlug,
+  getProvinceSlug,
+} from '@/lib/slug';
+import { getCircularRelatedCenters, getDirectoryIndexes } from '@/lib/seo';
 
 export const dynamic = 'force-static';
 export const dynamicParams = false;
@@ -22,87 +31,107 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
 
   if (!center) {
     return {
-      title: 'Centro no encontrado | InfoEdu CV',
+      title: 'Centro no encontrado',
       robots: { index: false, follow: false },
     };
   }
 
   const canonicalSlug = getCenterSlug(center);
-  const provinceClean = center.province.split('/')[0];
+  const schoolName = formatSchoolName(center.name);
+  const muniName = formatLocationName(center.municipality);
+  const provinceClean = formatLocationName(center.province);
 
-  // High-CTR search intent keywords
   const hasFp = center.levels?.includes('FP') || (center.fpCycles && center.fpCycles.length > 0);
   const hasBach = center.levels?.includes('Bachillerato');
-  
+
   let keyOffer = '';
   if (hasFp && hasBach) {
     keyOffer = 'FP y Bachillerato';
   } else if (hasFp) {
     const cycleCount = center.fpCycles?.length || 0;
-    keyOffer = cycleCount > 0 ? `Ciclos FP (${cycleCount})` : 'Formación Profesional';
+    keyOffer = cycleCount > 0 ? `${cycleCount} Ciclos FP` : 'Formación Profesional';
   } else if (hasBach) {
-    keyOffer = 'Bachillerato y ESO';
+    keyOffer = 'ESO y Bachillerato';
   } else if (center.levels && center.levels.length > 0) {
-    keyOffer = center.levels.join(', ');
+    keyOffer = center.levels.join(' y ');
   } else {
-    keyOffer = center.type;
+    keyOffer = `Centro ${center.type}`;
   }
 
-  const title = `${center.name} (${center.municipality}) | ${keyOffer} y Web Oficial | InfoEdu CV`;
-  
-  const fpCountStr = center.fpCycles && center.fpCycles.length > 0 ? ` con ${center.fpCycles.length} ciclos formativos oficiales` : '';
-  const description = `Toda la información oficial de ${center.name} en ${center.municipality} (${provinceClean}): oferta formativa (${center.levels?.join(', ')})${fpCountStr}, dirección, teléfono y enlace directo a su web oficial sin intermediarios.`;
+  const title = `${schoolName} en ${muniName} | ${keyOffer}, Teléfono y Web`;
+
+  const acronyms = Array.from(
+    new Set(
+      (center.fpCycles || [])
+        .map((c) => getFpCycleAcronym(c.name))
+        .filter((a): a is string => Boolean(a))
+    )
+  ).slice(0, 4);
+
+  const fpDetailStr =
+    center.fpCycles && center.fpCycles.length > 0
+      ? ` con ${center.fpCycles.length} ciclos de FP${acronyms.length > 0 ? ` (${acronyms.join(', ')})` : ''}`
+      : '';
+  const stagesStr = center.levels && center.levels.length > 0 ? center.levels.join(', ') : center.type;
+  const addressStr = formatLocationName(center.address);
+
+  const description = `Ficha completa de ${schoolName} (centro ${center.type.toLowerCase()}, cód. ${center.id}) en ${muniName}, ${provinceClean}: etapas (${stagesStr})${fpDetailStr}, dirección (${addressStr}), teléfono, opiniones y acceso directo a su web oficial.`;
+
+  const ogSearch = new URLSearchParams({
+    title: schoolName,
+    subtitle: `${muniName} (${provinceClean}) • ${stagesStr}${fpDetailStr}`,
+    badge: `CENTRO ${center.type.toUpperCase()} • CÓD. ${center.id}`,
+    meta: addressStr ? `${addressStr} • CP ${center.zipCode}` : `${muniName}, ${provinceClean}`,
+  });
+  const ogImageUrl = `/api/og?${ogSearch.toString()}`;
 
   return {
-    title: {
-      absolute: title
-    },
-    description: description,
+    title,
+    description,
     keywords: [
-      center.name,
-      `colegio ${center.name}`,
-      `instituto ${center.name}`,
-      `fp ${center.name}`,
-      `${center.name} ${center.municipality}`,
-      `colegios en ${center.municipality}`,
-      `institutos en ${center.municipality}`,
-      `fp en ${center.municipality}`,
-      `info edu cv ${center.name}`,
-      center.type,
-      "educación GVA",
+      schoolName,
+      `colegio ${schoolName}`,
+      `instituto ${schoolName}`,
+      `${schoolName} ${muniName}`,
+      `opiniones ${schoolName}`,
+      `teléfono ${schoolName}`,
+      `colegios en ${muniName}`,
+      `institutos en ${muniName}`,
+      ...(hasFp ? [`fp en ${muniName}`, ...acronyms.map((a) => `${a} ${muniName}`)] : []),
+      `código centro ${center.id}`,
       provinceClean,
-      ...(center.levels || [])
     ],
     openGraph: {
-      title: `${center.name} (${center.municipality}) - Información y Oferta Educativa`,
-      description: description,
-      type: "website",
-      locale: "es_ES",
+      title: `${schoolName} (${muniName}) - Oferta Educativa, Mapa y Contacto`,
+      description,
+      type: 'website',
+      locale: 'es_ES',
+      url: `/centro/${canonicalSlug}`,
       images: [
         {
-          url: '/icon-512.png',
-          width: 512,
-          height: 512,
-          alt: `${center.name} - InfoEdu CV`,
-        }
+          url: ogImageUrl,
+          width: 1200,
+          height: 630,
+          alt: `${schoolName} en ${muniName} - InfoEdu CV`,
+        },
       ],
     },
     twitter: {
-      card: "summary_large_image",
-      title: title,
-      description: description,
-      images: ['/icon-512.png'],
+      card: 'summary_large_image',
+      title: `${schoolName} (${muniName}) | InfoEdu CV`,
+      description,
+      images: [ogImageUrl],
     },
     alternates: {
       canonical: `/centro/${canonicalSlug}`,
-    }
+    },
   };
 }
 
 export default async function CentroPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: slugOrId } = await params;
   const rawId = extractIdFromSlug(slugOrId);
-  const centers = await getCenters();
+  const [centers, indexes] = await Promise.all([getCenters(), getDirectoryIndexes()]);
   const center = centers.find((c) => c.id === rawId);
 
   if (!center) {
@@ -111,23 +140,23 @@ export default async function CentroPage({ params }: { params: Promise<{ id: str
 
   const canonicalSlug = getCenterSlug(center);
 
-  // If accessed by old numeric ID or outdated slug, permanent redirect (308) to canonical semantic slug
   if (slugOrId !== canonicalSlug) {
     permanentRedirect(`/centro/${canonicalSlug}`);
   }
 
-  // Find related centers in the same municipality (excluding current center) for internal linking
-  let relatedCenters = centers
-    .filter((c) => c.municipality === center.municipality && c.id !== center.id)
-    .slice(0, 4);
+  const relatedCenters = getCircularRelatedCenters(center, centers, 6);
+  const muniSlug = getMunicipalitySlug(center.municipality);
+  const muniHub = indexes.municipalitiesMap.get(muniSlug);
+  const provinceSlug = getProvinceSlug(center.province);
 
-  // If fewer than 4 in the municipality, supplement with centers from the same province
-  if (relatedCenters.length < 4) {
-    const moreFromProvince = centers
-      .filter((c) => c.province === center.province && c.id !== center.id && !relatedCenters.some(rc => rc.id === c.id))
-      .slice(0, 4 - relatedCenters.length);
-    relatedCenters = [...relatedCenters, ...moreFromProvince];
-  }
-
-  return <CentroDetail center={center} relatedCenters={relatedCenters} />;
+  return (
+    <CentroDetail
+      center={center}
+      relatedCenters={relatedCenters}
+      provinceSlug={provinceSlug}
+      municipalitySlug={muniSlug}
+      hasMunicipalityHub={Boolean(muniHub?.hasDedicatedHub)}
+      municipalityCenterCount={muniHub?.centers.length || 1}
+    />
+  );
 }

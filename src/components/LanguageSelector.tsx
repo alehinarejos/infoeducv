@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { useLanguage } from '@/context/LanguageContext';
 import { Language } from '@/lib/i18n/translations';
-import { Globe, ChevronDown, Check } from 'lucide-react';
+import { ChevronDown, Check } from 'lucide-react';
 
 const FlagSpain = () => (
   <svg className="w-4 h-4 rounded-full object-cover shrink-0 shadow-xs" viewBox="0 0 640 480">

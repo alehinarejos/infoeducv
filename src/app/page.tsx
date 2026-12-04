@@ -1,15 +1,21 @@
+import type { Metadata } from 'next';
 import Directory from '@/components/Directory';
+import HomeSeoHubs from '@/components/HomeSeoHubs';
 import FAQ from '@/components/FAQ';
 import { getCenters } from '@/lib/api';
-import { Suspense } from 'react';
+import { getProvinceSlug } from '@/lib/slug';
+import { Center } from '@/types';
 
 export const dynamic = 'force-static';
 
-export default async function Home() {
-  const centers = await getCenters();
+export const metadata: Metadata = {
+  alternates: {
+    canonical: '/',
+  },
+};
 
-  // Optimize initial slice (first 24 centers) to keep initial HTML under 40 KB
-  const initialCenters = centers.slice(0, 24).map((c) => ({
+function mapSlimCenter(c: Center): Center {
+  return {
     id: c.id,
     name: c.name,
     type: c.type,
@@ -17,26 +23,44 @@ export default async function Home() {
     zipCode: c.zipCode,
     municipality: c.municipality,
     province: c.province,
+    phone: c.phone,
     lat: c.lat,
     lng: c.lng,
     levels: c.levels,
     url: c.url,
     hasCustomUrl: c.hasCustomUrl,
-    gvaUrl: c.gvaUrl,
-    socialMedia: c.socialMedia,
     fpCycles: c.fpCycles?.map((fp) => ({
       family: fp.family,
       grade: fp.grade,
       name: fp.name,
     })),
-  }));
+  };
+}
+
+export default async function Home() {
+  const centers = await getCenters();
+
+  // Select a balanced initial showcase of 24 prominent centers across Valencia (8), Alicante (8), and Castellón (8)
+  const pickForProvince = (provSlug: string, count: number) => {
+    const provCenters = centers.filter((c) => getProvinceSlug(c.province) === provSlug);
+    const prioritized = [...provCenters].sort((a, b) => {
+      const scoreA = (a.hasCustomUrl ? 2 : 0) + ((a.fpCycles?.length || 0) > 0 ? 2 : 0) + a.levels.length;
+      const scoreB = (b.hasCustomUrl ? 2 : 0) + ((b.fpCycles?.length || 0) > 0 ? 2 : 0) + b.levels.length;
+      return scoreB - scoreA;
+    });
+    return prioritized.slice(0, count).map(mapSlimCenter);
+  };
+
+  const initialCenters: Center[] = [
+    ...pickForProvince('valencia', 8),
+    ...pickForProvince('alicante', 8),
+    ...pickForProvince('castellon', 8),
+  ];
 
   return (
     <>
-      <h1 className="sr-only">Buscador de Centros Educativos y FP de la Comunitat Valenciana | Cercador de Centres Educatius | InfoEdu CV</h1>
-      <Suspense fallback={<div className="flex items-center justify-center h-[calc(100vh-80px)] font-bold text-gray-500">Cargando directorio...</div>}>
-        <Directory initialCenters={initialCenters} totalCount={centers.length} />
-      </Suspense>
+      <Directory initialCenters={initialCenters} totalCount={centers.length} />
+      <HomeSeoHubs />
       <FAQ />
     </>
   );

@@ -4,8 +4,10 @@ import "./globals.css";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import CookieBanner from "@/components/CookieBanner";
+import ComparatorModal from "@/components/ComparatorModal";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { LanguageProvider } from "@/context/LanguageContext";
+import { FavoritesProvider } from "@/context/FavoritesContext";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -48,9 +50,6 @@ export const metadata: Metadata = {
   ],
   authors: [{ name: "InfoEdu CV" }],
   metadataBase: new URL(BASE_URL),
-  alternates: {
-    canonical: '/',
-  },
   robots: {
     index: true,
     follow: true,
@@ -63,26 +62,17 @@ export const metadata: Metadata = {
     },
   },
   openGraph: {
-    title: "InfoEdu CV - Encuentra el mejor centro educativo en la Comunitat Valenciana",
-    description: "Guía oficial y mapa de todos los colegios, institutos y centros de FP de la GVA. Elige el mejor futuro para tus hijos.",
+    title: "InfoEdu CV - Buscador de Colegios, Institutos y FP de la Comunitat Valenciana",
+    description: "Guía completa y mapa interactivo de los más de 3.660 colegios, institutos y centros de FP de Valencia, Alicante y Castellón con datos abiertos de la GVA.",
     siteName: "InfoEdu CV",
     locale: "es_ES",
     type: "website",
-    images: [
-      {
-        url: '/icon-512.png',
-        width: 512,
-        height: 512,
-        alt: 'InfoEdu CV - Buscador de Centros Educativos de la Comunitat Valenciana',
-      }
-    ],
   },
   twitter: {
     card: "summary_large_image",
     title: "InfoEdu CV - Guía de Centros Educativos de la Comunitat Valenciana",
-    description: "Buscador de colegios e institutos de la GVA. Filtros por provincia, nivel y titularidad con localización exacta.",
+    description: "Buscador de colegios, institutos y ciclos de FP en Valencia, Alicante y Castellón con mapa, comparador y enlaces oficiales.",
     creator: "@infoeducv",
-    images: ['/icon-512.png'],
   },
   icons: {
     icon: [
@@ -103,25 +93,47 @@ export const metadata: Metadata = {
 
 const websiteJsonLd = {
   "@context": "https://schema.org",
-  "@type": "WebSite",
-  "@id": `${BASE_URL}/#website`,
-  "name": "InfoEdu CV",
-  "alternateName": [
-    "InfoEdu Comunitat Valenciana",
-    "Guía de Centros InfoEdu CV",
-    "Info Edu CV"
-  ],
-  "url": `${BASE_URL}/`,
-  "inLanguage": "es-ES",
-  "description": "Buscador de colegios, institutos y centros de Formación Profesional (FP) de la Comunitat Valenciana.",
-  "potentialAction": {
-    "@type": "SearchAction",
-    "target": {
-      "@type": "EntryPoint",
-      "urlTemplate": `${BASE_URL}/?q={search_term_string}`
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": `${BASE_URL}/#website`,
+      "name": "InfoEdu CV",
+      "alternateName": [
+        "InfoEdu Comunitat Valenciana",
+        "Guía de Centros InfoEdu CV",
+        "Info Edu CV"
+      ],
+      "url": `${BASE_URL}/`,
+      "inLanguage": "es-ES",
+      "description": "Buscador independiente de colegios, institutos y centros de Formación Profesional (FP) de la Comunitat Valenciana basado en datos abiertos de la GVA.",
+      "publisher": {
+        "@id": `${BASE_URL}/#organization`
+      },
+      "potentialAction": {
+        "@type": "SearchAction",
+        "target": {
+          "@type": "EntryPoint",
+          "urlTemplate": `${BASE_URL}/?q={search_term_string}`
+        },
+        "query-input": "required name=search_term_string"
+      }
     },
-    "query-input": "required name=search_term_string"
-  }
+    {
+      "@type": "Organization",
+      "@id": `${BASE_URL}/#organization`,
+      "name": "InfoEdu CV",
+      "url": `${BASE_URL}/`,
+      "logo": {
+        "@type": "ImageObject",
+        "url": `${BASE_URL}/icon-512.png`,
+        "width": 512,
+        "height": 512
+      },
+      "sameAs": [
+        "https://github.com/J4ndro/infoEdu"
+      ]
+    }
+  ]
 };
 
 export default function RootLayout({
@@ -181,14 +193,17 @@ export default function RootLayout({
 
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
           <LanguageProvider>
-            <div className="relative z-10 flex flex-col min-h-screen w-full">
-              <Header />
-              <main className="flex-grow flex flex-col relative z-10">
-                {children}
-              </main>
-              <Footer />
-              <CookieBanner />
-            </div>
+            <FavoritesProvider>
+              <div className="relative z-10 flex flex-col min-h-screen w-full">
+                <Header />
+                <main className="flex-grow flex flex-col relative z-10">
+                  {children}
+                </main>
+                <Footer />
+                <ComparatorModal />
+                <CookieBanner />
+              </div>
+            </FavoritesProvider>
           </LanguageProvider>
         </ThemeProvider>
       </body>

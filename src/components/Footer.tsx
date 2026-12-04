@@ -81,35 +81,51 @@ export default function Footer() {
             </div>
           </div>
 
-          {/* Column 3: Quick Links */}
+          {/* Column 3: Quick Links & SEO Directories */}
           <div className="md:col-span-2 flex flex-col space-y-4">
             <h3 className="text-sm font-bold text-gray-900 dark:text-white tracking-wider uppercase">
               {t.footer.usefulLinks}
             </h3>
-            <ul className="space-y-2.5 text-sm">
+            <ul className="space-y-2 text-sm">
               <li>
                 <Link
-                  href="/"
-                  onClick={scrollToTop}
+                  href="/provincia/valencia"
                   className="text-gray-600 dark:text-gray-400 hover:text-primary-600 dark:hover:text-primary-400 font-medium transition-colors duration-200"
                 >
-                  {t.footer.searchSchools}
+                  Centros en Valencia
                 </Link>
               </li>
               <li>
-                <a
-                  href="#faq"
+                <Link
+                  href="/provincia/alicante"
                   className="text-gray-600 dark:text-gray-400 hover:text-primary-600 dark:hover:text-primary-400 font-medium transition-colors duration-200"
-                  onClick={(e) => {
-                    const el = document.getElementById('faq');
-                    if (el) {
-                      e.preventDefault();
-                      el.scrollIntoView({ behavior: 'smooth' });
-                    }
-                  }}
                 >
-                  {t.footer.faq}
-                </a>
+                  Centros en Alicante
+                </Link>
+              </li>
+              <li>
+                <Link
+                  href="/provincia/castellon"
+                  className="text-gray-600 dark:text-gray-400 hover:text-primary-600 dark:hover:text-primary-400 font-medium transition-colors duration-200"
+                >
+                  Centros en Castellón
+                </Link>
+              </li>
+              <li>
+                <Link
+                  href="/fp"
+                  className="text-gray-600 dark:text-gray-400 hover:text-primary-600 dark:hover:text-primary-400 font-medium transition-colors duration-200"
+                >
+                  Formación Profesional (FP)
+                </Link>
+              </li>
+              <li>
+                <Link
+                  href="/guias"
+                  className="text-gray-600 dark:text-gray-400 hover:text-primary-600 dark:hover:text-primary-400 font-medium transition-colors duration-200"
+                >
+                  Guías Telematricula y Baremo
+                </Link>
               </li>
               <li>
                 <a

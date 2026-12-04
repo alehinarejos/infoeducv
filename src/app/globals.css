@@ -343,3 +343,15 @@ body {
   overflow-x: hidden !important;
 }
 
+/* Native <details> disclosure marker cleanup */
+summary::-webkit-details-marker {
+  display: none;
+}
+
+/* Custom Leaflet DivIcon marker & cluster cleanup */
+.custom-pin-marker,
+.custom-cluster-marker {
+  background: transparent !important;
+  border: none !important;
+}
+
